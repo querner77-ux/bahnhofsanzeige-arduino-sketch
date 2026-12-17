@@ -505,10 +505,17 @@ static bool warteEnde(unsigned long t0, unsigned int bisMs) {
   }
   return true;
 }
+// Alle erkannten Displays neu einstellen und neu zeichnen (ohne Leeren, also ohne Flackern).
+// Repariert Displays, die durch Störungen (z. B. vom Verstärker während einer Ansage) falsch anzeigen.
+static void auffrischen() {
+  for (uint8_t i = 0; i < ANZAHL_TAFELN; i++)
+    if (tafeln[i].oledOk) { oledStart(i, false); zeichne(tafeln[i]); }
+}
 static void fertig(Tafel& t) {
   spricht = false;
   ruhigBis = millis() + NACH_ANSAGE_MS;                      // Endbild kurz stehen lassen
-  t.phaseSeit = millis(); zeichne(t);
+  t.phaseSeit = millis();
+  auffrischen();                                             // nach jeder Ansage alle Displays reparieren
 }
 // Spielt bis zu 3 Teile nacheinander (Gong, Teil 1, Teil 2); jeder startet VORLAUF_MS vor dem Ende des vorigen.
 static void ansageFolge(Tafel& t, const int* ids, uint8_t n) {
@@ -807,8 +814,7 @@ static void wartung() {
 #if OLED_AUFFRISCHEN_MS > 0
   if (!spricht && n - tFrisch >= OLED_AUFFRISCHEN_MS) {      // Displays neu einstellen: falls eines nach einer Störung
     tFrisch = n;                                             // dunkel ist, obwohl es antwortet, ist es danach wieder an
-    for (uint8_t i = 0; i < ANZAHL_TAFELN; i++)
-      if (tafeln[i].oledOk) { oledStart(i, false); zeichne(tafeln[i]); }
+    auffrischen();
   }
 #endif
   if (n - tLcd >= 500) { tLcd = n; lcdStatus(); }
