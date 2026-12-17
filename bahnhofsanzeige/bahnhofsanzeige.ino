@@ -92,6 +92,8 @@ IPAddress IP_ADRESSE(192, 168, 0, 210);                         // freie feste A
 #define OLED_START_VERSUCHE 10    // so oft beim Start nach jedem Display fragen (lange Leitungen) ...
 #define OLED_START_PAUSE_MS 300   // ... mit dieser Pause dazwischen (10 x 300 ms = 3 s je Display)
 #define ETHERNET_VERSUCHE   3     // so oft das Ethernet-Shield starten, wenn es sich nicht meldet
+#define OLED_AUFFRISCHEN_MS 20000UL // so oft jedes Display neu einstellen und neu zeichnen (0 = nie).
+                                  // Gegen Displays, die nach Störungen auf langen Leitungen schwarz bleiben.
 // =============================================================
 
 #if OLED_SH1106
@@ -113,8 +115,10 @@ static uint8_t langsamerI2C(u8x8_t* u, uint8_t msg, uint8_t arg, void* p) {
 }
 // Display starten und Farbschema setzen. Der Controller (SH1106/SSD1306) dreht mit Befehl 0xA7
 // alle Pixel selbst um, daher bleibt der Zeichencode unverändert. begin() setzt wieder normal (0xA6).
-static void oledStart(uint8_t i) {
-  OLEDS[i]->begin();
+static void oledStart(uint8_t i, bool leeren = true) {
+  OLEDS[i]->initDisplay();                     // alle Grundeinstellungen neu senden (Ladungspumpe, Kontrast, ...)
+  if (leeren) OLEDS[i]->clearDisplay();        // beim Auffrischen nicht leeren: kein Flackern
+  OLEDS[i]->setPowerSave(0);                   // Display einschalten
   u8x8_t* u = OLEDS[i]->getU8x8();
   u8x8_cad_StartTransfer(u);
   u8x8_cad_SendCmd(u, OLED_HELL ? 0xA7 : 0xA6);
@@ -774,7 +778,7 @@ static void lcdStatus() {
   lcdZeile(1, lcdSchritt == 0 ? z2 : fehler[lcdSchritt - 1]);
 }
 
-static unsigned long tProbe = 0, tLcd = 0, tTon = 0;
+static unsigned long tProbe = 0, tLcd = 0, tTon = 0, tFrisch = 0;
 static void wartung() {
   unsigned long n = millis();
   if (n - tProbe >= 3000) {                                  // sind alle Displays noch da?
@@ -800,6 +804,13 @@ static void wartung() {
       }
     }
   }
+#if OLED_AUFFRISCHEN_MS > 0
+  if (!spricht && n - tFrisch >= OLED_AUFFRISCHEN_MS) {      // Displays neu einstellen: falls eines nach einer Störung
+    tFrisch = n;                                             // dunkel ist, obwohl es antwortet, ist es danach wieder an
+    for (uint8_t i = 0; i < ANZAHL_TAFELN; i++)
+      if (tafeln[i].oledOk) { oledStart(i, false); zeichne(tafeln[i]); }
+  }
+#endif
   if (n - tLcd >= 500) { tLcd = n; lcdStatus(); }
   if (!spricht && qAnz == 0 && n - tTon >= 60000UL) {        // fehlenden Ton gelegentlich neu testen
     tTon = n;
