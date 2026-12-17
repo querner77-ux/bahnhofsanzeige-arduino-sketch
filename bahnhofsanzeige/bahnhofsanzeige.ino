@@ -275,7 +275,7 @@ static void balkenUnten(const char* tx, bool inv) {
 }
 
 // ======== ANZEIGE: Variante B "Gleis-Spalte rechts" ========
-//   links:  Abfahrt groß (18 px), daneben Verspätung als heller Kasten, darunter Zugnummer und Ziel
+//   links:  Abfahrt groß (Schrift 2), daneben Verspätung als heller Kasten, darunter Zugnummer und Ziel
 //   rechts: helle Spalte mit "Gleis" und großer Gleisnummer (bei Gleiswechsel mit dunklem Rahmen)
 //   unten:  Hinweisbalken (wechselt alle WECHSEL_MS), ohne Hinweis die Uhrzeit
 #define SPALTE_X 97                                          // linke Kante der Gleis-Spalte
@@ -315,7 +315,7 @@ static void drawScreen() {
   if (a.code == 2) durchstreichen(2, a.abf, 1, 16);
   else if (a.verspaetung > 0) {                              // Verspätung als heller Kasten neben der Zeit
     char v[8]; snprintf(v, sizeof(v), "+%d", a.verspaetung);
-    uint8_t fv = 1;                                          // 14 px, bei sehr großer Verspätung 11 px
+    uint8_t fv = 1;                                          // Schrift 1, bei sehr großer Verspätung Schrift 0
     if (aw + 4 + textWidth(1, v) + 5 > LB) fv = 0;
     int w = textWidth(fv, v) + 5;
     G->setDrawColor(1); G->drawBox(aw + 4, 2, w, 15);
