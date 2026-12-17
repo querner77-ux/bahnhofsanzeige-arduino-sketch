@@ -1,0 +1,6 @@
+# Build-Ausgabe der Arduino-IDE / arduino-cli
+build/
+*.hex
+*.elf
+*.bin
+*.zip
