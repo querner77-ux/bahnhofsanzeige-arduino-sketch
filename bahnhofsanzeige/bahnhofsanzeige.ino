@@ -435,7 +435,6 @@ static uint8_t i2cPruefen(uint8_t scl, uint8_t sda, uint8_t adr) {   // liefert 
   pinLo(scl); pinLo(sda); delayMicroseconds(I2C_US); pinHi(scl); delayMicroseconds(I2C_US); pinHi(sda);   // Stopp
   return ack ? I2C_OK : I2C_KEIN_ACK;
 }
-static bool i2cAntwort(uint8_t scl, uint8_t sda, uint8_t adr) { return i2cPruefen(scl, sda, adr) == I2C_OK; }
 static bool starteOled(uint8_t i) {                          // bis zu 4 Versuche (lange Kabel starten manchmal spät)
   for (uint8_t k = 0; k < 4; k++) {
     oledGrund[i] = i2cPruefen(PIN_SCL[i], PIN_SDA[i], 0x3C);
