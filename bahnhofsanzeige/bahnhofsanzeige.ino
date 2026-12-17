@@ -238,6 +238,17 @@ static uint8_t passend(const char* s, int maxW, uint8_t fMax, uint8_t fMin, char
 static Tafel tafeln[ANZAHL_TAFELN];
 static Tafel* T = nullptr;             // Tafel, die gerade gezeichnet wird
 static uint8_t oledFehlt[ANZAHL_TAFELN];   // Prüfungen in Folge ohne Antwort
+// Diagnose: warum ein Display nicht antwortet, und wie oft es schon weg war
+#define I2C_OK        0
+#define I2C_SDA_LOW   1        // SDA hängt auf LOW (Display klemmt oder Kurzschluss nach GND)
+#define I2C_SCL_LOW   2        // SCL hängt auf LOW (Kurzschluss nach GND oder Leitung vertauscht)
+#define I2C_KEIN_ACK  3        // Leitungen frei, aber keine Antwort (kein Strom, Leitung offen, SDA/SCL vertauscht)
+static uint8_t oledGrund[ANZAHL_TAFELN];
+static uint16_t oledVerloren[ANZAHL_TAFELN];
+static const char* grundText(uint8_t g) {
+  switch (g) { case I2C_SDA_LOW: return "SDA low"; case I2C_SCL_LOW: return "SCL low"; case I2C_KEIN_ACK: return "k.Antw"; }
+  return "ok";
+}
 
 static uint16_t uhrBasis = 0;          // Minuten seit 0:00, gilt für alle Tafeln
 static unsigned long uhrRef = 0;
@@ -409,9 +420,10 @@ static bool dfStart() {
 // ---------------------------------------------------------- Anzeigen erkennen (I2C-Antwort der OLEDs)
 static inline void pinLo(uint8_t p) { pinMode(p, OUTPUT); digitalWrite(p, LOW); }
 static inline void pinHi(uint8_t p) { pinMode(p, INPUT_PULLUP); }
-static bool i2cAntwort(uint8_t scl, uint8_t sda, uint8_t adr) {
+static uint8_t i2cPruefen(uint8_t scl, uint8_t sda, uint8_t adr) {   // liefert I2C_OK oder den Grund
   pinHi(scl); pinHi(sda); delayMicroseconds(I2C_US);
-  if (digitalRead(sda) == LOW || digitalRead(scl) == LOW) return false;   // Bus klemmt
+  if (digitalRead(scl) == LOW) return I2C_SCL_LOW;           // Bus klemmt
+  if (digitalRead(sda) == LOW) return I2C_SDA_LOW;
   pinLo(sda); delayMicroseconds(I2C_US); pinLo(scl); delayMicroseconds(I2C_US);   // Start
   uint8_t b = adr << 1;
   for (uint8_t i = 0; i < 8; i++) {
@@ -421,11 +433,13 @@ static bool i2cAntwort(uint8_t scl, uint8_t sda, uint8_t adr) {
   pinHi(sda); delayMicroseconds(I2C_US); pinHi(scl); delayMicroseconds(I2C_US);
   bool ack = digitalRead(sda) == LOW;                        // Display zieht SDA nach unten
   pinLo(scl); pinLo(sda); delayMicroseconds(I2C_US); pinHi(scl); delayMicroseconds(I2C_US); pinHi(sda);   // Stopp
-  return ack;
+  return ack ? I2C_OK : I2C_KEIN_ACK;
 }
+static bool i2cAntwort(uint8_t scl, uint8_t sda, uint8_t adr) { return i2cPruefen(scl, sda, adr) == I2C_OK; }
 static bool starteOled(uint8_t i) {                          // bis zu 4 Versuche (lange Kabel starten manchmal spät)
   for (uint8_t k = 0; k < 4; k++) {
-    if (i2cAntwort(PIN_SCL[i], PIN_SDA[i], 0x3C)) { oledStart(i); return true; }
+    oledGrund[i] = i2cPruefen(PIN_SCL[i], PIN_SDA[i], 0x3C);
+    if (oledGrund[i] == I2C_OK) { oledStart(i); return true; }
     delay(150);
   }
   return false;
@@ -739,17 +753,22 @@ static void lcdStatus() {
   uint8_t disp = 0;
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) disp += tafeln[i].oledOk;
   char z1[17], z2[17], fehler[ANZAHL_TAFELN + 3][17]; uint8_t nf = 0;
+  static uint8_t lcdSchritt = 0; static unsigned long lcdSeit = 0;
   bool net = netzOk(), tr = trainOk();
   snprintf(z1, sizeof(z1), "Netz %s Train %s", net ? "OK" : "--", tr ? "OK" : "--");
   snprintf(z2, sizeof(z2), "Disp %d/%d Ton %s", disp, ANZAHL_TAFELN, tonOk ? "OK" : "--");
   if (!net) strcpy(fehler[nf++], "! Kein Netzwerk");
   if (!tr) strcpy(fehler[nf++], "! Kein My-Train");
-  for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) if (!tafeln[i].oledOk) snprintf(fehler[nf++], 17, "! Disp %d fehlt", i + 1);
+  for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) {                // fehlende Displays mit Grund, z. B. "! Disp4 k.Antw"
+    if (!tafeln[i].oledOk) snprintf(fehler[nf++], 17, "! Disp%d %s", i + 1, grundText(oledGrund[i]));
+    else if (oledVerloren[i]) snprintf(fehler[nf++], 17, "Disp%d %ux weg", i + 1, oledVerloren[i]);   // war zwischendurch weg
+  }
   if (!tonOk) strcpy(fehler[nf++], "! Ton fehlt");
   lcdZeile(0, z1);
   if (nf == 0) { lcdZeile(1, z2); return; }
-  uint8_t s = (millis() / 2000UL) % (nf + 1);                // Zusammenfassung und jede Störung je 2 s
-  lcdZeile(1, s == 0 ? z2 : fehler[s - 1]);
+  if (millis() - lcdSeit >= 2000) { lcdSeit = millis(); lcdSchritt++; }   // Zusammenfassung und jede Meldung je 2 s,
+  if (lcdSchritt > nf) lcdSchritt = 0;                       // immer der Reihe nach (auch wenn der Mega kurz beschäftigt war)
+  lcdZeile(1, lcdSchritt == 0 ? z2 : fehler[lcdSchritt - 1]);
 }
 
 static unsigned long tProbe = 0, tLcd = 0, tTon = 0;
@@ -758,7 +777,13 @@ static void wartung() {
   if (n - tProbe >= 3000) {                                  // sind alle Displays noch da?
     tProbe = n;
     for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) {
-      bool ok = i2cAntwort(PIN_SCL[i], PIN_SDA[i], 0x3C);
+      uint8_t grund = i2cPruefen(PIN_SCL[i], PIN_SDA[i], 0x3C);
+      if (grund != oledGrund[i]) {                           // Diagnose: jede Änderung melden
+        Serial.print(millis() / 1000); Serial.print(F(" s  Display ")); Serial.print(i + 1);
+        Serial.print(F(": ")); Serial.print(grundText(oledGrund[i])); Serial.print(F(" -> ")); Serial.println(grundText(grund));
+      }
+      oledGrund[i] = grund;
+      bool ok = grund == I2C_OK;
       if (ok) {
         oledFehlt[i] = 0;
         if (!tafeln[i].oledOk) {                             // wieder da: neu starten und zeichnen
@@ -766,8 +791,9 @@ static void wartung() {
           Serial.print(F("Display ")); Serial.print(i + 1); Serial.println(F(" wieder da"));
         }
       } else if (tafeln[i].oledOk && ++oledFehlt[i] >= OLED_FEHLT_NACH) {   // eine Störung allein reicht nicht
-        tafeln[i].oledOk = false;
-        Serial.print(F("Display ")); Serial.print(i + 1); Serial.println(F(" antwortet nicht"));
+        tafeln[i].oledOk = false; oledVerloren[i]++;
+        Serial.print(F("Display ")); Serial.print(i + 1); Serial.print(F(" antwortet nicht (")); Serial.print(grundText(grund));
+        Serial.print(F("), schon ")); Serial.print(oledVerloren[i]); Serial.println(F(" mal weg"));
       }
     }
   }
@@ -844,7 +870,7 @@ void setup() {
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) OLEDS[i]->getU8x8()->gpio_and_delay_cb = langsamerI2C;   // eigener I2C-Takt
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) {              // Displays erkennen und starten
     if (starteOled(i)) tafeln[i].oledOk = true;
-    else { Serial.print(F("Display ")); Serial.print(i + 1); Serial.println(F(" nicht gefunden")); }
+    else { Serial.print(F("Display ")); Serial.print(i + 1); Serial.print(F(" nicht gefunden: ")); Serial.println(grundText(oledGrund[i])); }
     zeichne(tafeln[i]);
   }
 #if MIT_ETHERNET
