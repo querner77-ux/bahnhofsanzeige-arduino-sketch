@@ -115,13 +115,27 @@ static uint8_t langsamerI2C(u8x8_t* u, uint8_t msg, uint8_t arg, void* p) {
 }
 // Display starten und Farbschema setzen. Der Controller (SH1106/SSD1306) dreht mit Befehl 0xA7
 // alle Pixel selbst um, daher bleibt der Zeichencode unverändert. begin() setzt wieder normal (0xA6).
-static void oledStart(uint8_t i, bool leeren = true) {
-  OLEDS[i]->initDisplay();                     // alle Grundeinstellungen neu senden (Ladungspumpe, Kontrast, ...)
-  if (leeren) OLEDS[i]->clearDisplay();        // beim Auffrischen nicht leeren: kein Flackern
-  OLEDS[i]->setPowerSave(0);                   // Display einschalten
+static void oledStart(uint8_t i) {
+  OLEDS[i]->begin();
   u8x8_t* u = OLEDS[i]->getU8x8();
   u8x8_cad_StartTransfer(u);
   u8x8_cad_SendCmd(u, OLED_HELL ? 0xA7 : 0xA6);
+  u8x8_cad_EndTransfer(u);
+}
+// Display sanft auffrischen: dieselben Einstellungen wie begin(), aber OHNE "Display aus" und ohne Leeren.
+// Das Bild bleibt also an (kein Blinken), und ein durch Störungen verstelltes Display ist danach wieder richtig.
+static void oledSanft(uint8_t i) {
+  u8x8_t* u = OLEDS[i]->getU8x8();
+  static const uint8_t SEQ[] PROGMEM = {          // Befehl, Anzahl Werte, Werte ...
+    0xD5, 1, 0x80,  0xA8, 1, 0x3F,  0xD3, 1, 0x00,  0x40, 0,  0x8D, 1, 0x14,  0x20, 1, 0x00,
+    0xA1, 0,  0xC8, 0,  0xDA, 1, 0x12,  0x81, 1, 0xCF,  0xD9, 1, 0xF1,  0xDB, 1, 0x40,
+    0x2E, 0,  0xA4, 0,  (OLED_HELL ? 0xA7 : 0xA6), 0,  0xAF, 0 };
+  u8x8_cad_StartTransfer(u);
+  for (uint8_t k = 0; k < sizeof(SEQ); ) {
+    u8x8_cad_SendCmd(u, pgm_read_byte(&SEQ[k++]));
+    uint8_t n = pgm_read_byte(&SEQ[k++]);
+    while (n--) u8x8_cad_SendArg(u, pgm_read_byte(&SEQ[k++]));
+  }
   u8x8_cad_EndTransfer(u);
 }
 const uint8_t PIN_SCL[ANZAHL_TAFELN] = { 23, 25, 27, 29, 31 };
@@ -505,11 +519,11 @@ static bool warteEnde(unsigned long t0, unsigned int bisMs) {
   }
   return true;
 }
-// Alle erkannten Displays neu einstellen und neu zeichnen (ohne Leeren, also ohne Flackern).
+// Alle erkannten Displays neu einstellen und neu zeichnen, ohne sie auszuschalten (kein Blinken).
 // Repariert Displays, die durch Störungen (z. B. vom Verstärker während einer Ansage) falsch anzeigen.
 static void auffrischen() {
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++)
-    if (tafeln[i].oledOk) { oledStart(i, false); zeichne(tafeln[i]); }
+    if (tafeln[i].oledOk) { oledSanft(i); zeichne(tafeln[i]); }
 }
 static void fertig(Tafel& t) {
   spricht = false;
