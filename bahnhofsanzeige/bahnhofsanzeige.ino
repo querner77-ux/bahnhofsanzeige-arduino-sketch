@@ -88,6 +88,10 @@
 byte MAC_ADRESSE[] = { 0xDE, 0xAD, 0xBE, 0xEF, 0x00, 0x21 };   // eindeutig im Netz
 IPAddress IP_ADRESSE(192, 168, 0, 210);                         // freie feste Adresse im Netz
 #define I2C_KHZ 10                                               // I2C-Takt zu den Anzeigen in kHz (lange Kabel: 5..20, Standard 100)
+#define START_WARTEN_MS    2000   // nach dem Einschalten so lange warten, bis Netzteil, Displays und Shield stabil sind
+#define OLED_START_VERSUCHE 10    // so oft beim Start nach jedem Display fragen (lange Leitungen) ...
+#define OLED_START_PAUSE_MS 300   // ... mit dieser Pause dazwischen (10 x 300 ms = 3 s je Display)
+#define ETHERNET_VERSUCHE   3     // so oft das Ethernet-Shield starten, wenn es sich nicht meldet
 // =============================================================
 
 #if OLED_SH1106
@@ -435,11 +439,11 @@ static uint8_t i2cPruefen(uint8_t scl, uint8_t sda, uint8_t adr) {   // liefert 
   pinLo(scl); pinLo(sda); delayMicroseconds(I2C_US); pinHi(scl); delayMicroseconds(I2C_US); pinHi(sda);   // Stopp
   return ack ? I2C_OK : I2C_KEIN_ACK;
 }
-static bool starteOled(uint8_t i) {                          // bis zu 4 Versuche (lange Kabel starten manchmal spät)
-  for (uint8_t k = 0; k < 4; k++) {
+static bool starteOled(uint8_t i) {                          // mehrere Versuche: lange Leitungen und Displays starten manchmal spät
+  for (uint8_t k = 0; k < OLED_START_VERSUCHE; k++) {
     oledGrund[i] = i2cPruefen(PIN_SCL[i], PIN_SDA[i], 0x3C);
     if (oledGrund[i] == I2C_OK) { oledStart(i); return true; }
-    delay(150);
+    delay(OLED_START_PAUSE_MS);
   }
   return false;
 }
@@ -865,16 +869,23 @@ void setup() {
     tafeln[i].id = i; tafeln[i].artIdx = tafeln[i].nrIdx = tafeln[i].zielIdx = -1;
   }
   uhrBasis = 0; uhrRef = millis();
-  delay(500);                                                // Anzeigen kurz hochfahren lassen
+  lcdZeile(1, "Warte auf Strom");
+  while (millis() < START_WARTEN_MS) {}                      // Netzteil, Displays und Shield hochfahren lassen
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) OLEDS[i]->getU8x8()->gpio_and_delay_cb = langsamerI2C;   // eigener I2C-Takt
   for (uint8_t i = 0; i < ANZAHL_TAFELN; i++) {              // Displays erkennen und starten
+    char b[17]; snprintf(b, sizeof(b), "Suche Disp %d", i + 1); lcdZeile(1, b);
     if (starteOled(i)) tafeln[i].oledOk = true;
     else { Serial.print(F("Display ")); Serial.print(i + 1); Serial.print(F(" nicht gefunden: ")); Serial.println(grundText(oledGrund[i])); }
     zeichne(tafeln[i]);
   }
 #if MIT_ETHERNET
   lcdZeile(1, "Starte Netz ...");                            // Netz zuerst, damit keine Pakete verloren gehen
-  Ethernet.begin(MAC_ADRESSE, IP_ADRESSE);
+  for (uint8_t k = 0; k < ETHERNET_VERSUCHE; k++) {        // Shield bekommt mehrere Versuche
+    Ethernet.begin(MAC_ADRESSE, IP_ADRESSE);
+    if (Ethernet.hardwareStatus() != EthernetNoHardware) break;
+    Serial.print(F("Ethernet-Shield meldet sich nicht, Versuch ")); Serial.println(k + 1);
+    delay(1000);
+  }
   udp.begin(UDP_PORT);
   Serial.print(F("IP ")); Serial.println(Ethernet.localIP());
   if (Ethernet.hardwareStatus() == EthernetNoHardware) Serial.println(F("FEHLER: Ethernet-Shield nicht gefunden"));
