@@ -122,14 +122,13 @@ static void oledStart(uint8_t i) {
   u8x8_cad_SendCmd(u, OLED_HELL ? 0xA7 : 0xA6);
   u8x8_cad_EndTransfer(u);
 }
-// Display sanft auffrischen: dieselben Einstellungen wie begin(), aber OHNE "Display aus" und ohne Leeren.
-// Das Bild bleibt also an (kein Blinken), und ein durch Störungen verstelltes Display ist danach wieder richtig.
+// Display sanft auffrischen: nur die Befehle, die ein schwarzes oder verstelltes Display wieder anmachen
+// (Ladungspumpe, Kontrast, Ausrichtung, Farbschema, Display an). Takt- und Zeilen-Einstellungen
+// werden NICHT neu gesendet, denn die lassen das Bild kurz blinken. Kein "Display aus", kein Leeren.
 static void oledSanft(uint8_t i) {
   u8x8_t* u = OLEDS[i]->getU8x8();
   static const uint8_t SEQ[] PROGMEM = {          // Befehl, Anzahl Werte, Werte ...
-    0xD5, 1, 0x80,  0xA8, 1, 0x3F,  0xD3, 1, 0x00,  0x40, 0,  0x8D, 1, 0x14,  0x20, 1, 0x00,
-    0xA1, 0,  0xC8, 0,  0xDA, 1, 0x12,  0x81, 1, 0xCF,  0xD9, 1, 0xF1,  0xDB, 1, 0x40,
-    0x2E, 0,  0xA4, 0,  (OLED_HELL ? 0xA7 : 0xA6), 0,  0xAF, 0 };
+    0x8D, 1, 0x14,  0x81, 1, 0xCF,  0xA1, 0,  0xC8, 0,  0xA4, 0,  (OLED_HELL ? 0xA7 : 0xA6), 0,  0xAF, 0 };
   u8x8_cad_StartTransfer(u);
   for (uint8_t k = 0; k < sizeof(SEQ); ) {
     u8x8_cad_SendCmd(u, pgm_read_byte(&SEQ[k++]));
